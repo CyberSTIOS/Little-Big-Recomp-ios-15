@@ -1,0 +1,41 @@
+name: iOS launcher shell
+
+on:
+  push:
+    paths:
+      - "ios/**"
+      - ".github/workflows/ios-shell.yml"
+  pull_request:
+    paths:
+      - "ios/**"
+      - ".github/workflows/ios-shell.yml"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: false
+      - name: Show Xcode version
+        run: xcodebuild -version
+      - name: Build unsigned iOS app
+        run: |
+          xcodebuild \
+            -project ios/LBPLauncher.xcodeproj \
+            -scheme LBPLauncher \
+            -sdk iphoneos \
+            -configuration Release \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+      - name: Package app artifact
+        run: |
+          cd build/DerivedData/Build/Products/Release-iphoneos
+          /usr/bin/ditto -c -k --sequesterRsrc --keepParent LBPLauncher.app "$GITHUB_WORKSPACE/LBPLauncher-iOS-shell.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LBPLauncher-iOS-shell
+          path: LBPLauncher-iOS-shell.zip
+          if-no-files-found: error
