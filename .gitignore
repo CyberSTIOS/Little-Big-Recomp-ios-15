@@ -1,0 +1,18 @@
+﻿# Game-derived material never goes in the repo
+game/
+vfs
+disc/
+analysis/
+spu_miss/
+# Build + runtime output
+build/
+build-*/
+hdd/
+*.log
+frames/
+.DS_Store
+run/
+__pycache__/
+gamedata/
+spu_miss/
+

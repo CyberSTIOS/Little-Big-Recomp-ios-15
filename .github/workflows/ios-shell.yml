@@ -1,0 +1,48 @@
+﻿name: Build LittleBigRecomp iOS IPA
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-ipa:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Apply iOS runtime patch to ps3recomp
+        run: git -C ps3recomp apply ../ios/ps3recomp-ios.patch
+
+      - name: Install ldid
+        run: brew install ldid
+
+      - name: Configure CMake for iOS (ARM64, iOS 15.0)
+        run: |
+          cmake -S . -B build-ios -G Ninja \
+            -DCMAKE_SYSTEM_NAME=iOS \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_FLAGS="-DTARGET_OS_IPHONE=1" \
+            -DCMAKE_CXX_FLAGS="-DTARGET_OS_IPHONE=1" \
+            -DCMAKE_OBJC_FLAGS="-DTARGET_OS_IPHONE=1" \
+            -DCMAKE_OBJCXX_FLAGS="-DTARGET_OS_IPHONE=1"
+
+      - name: Build LittleBigRecomp.app
+        run: cmake --build build-ios --parallel
+
+      - name: Sign with Dopamine entitlements and package IPA
+        run: |
+          mkdir -p Payload
+          cp -R build-ios/LittleBigRecomp.app Payload/
+          ldid -Sios/ents.plist Payload/LittleBigRecomp.app/LittleBigRecomp
+          zip -qry LittleBigRecomp-NPEA00241.ipa Payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LittleBigRecomp-NPEA00241-IPA
+          path: LittleBigRecomp-NPEA00241.ipa
+          if-no-files-found: error

@@ -1,0 +1,272 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index cefc2a9..4500c8c 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -1,4 +1,4 @@
+-cmake_minimum_required(VERSION 3.20)
++п»їcmake_minimum_required(VERSION 3.20)
+ # Keep in step with the changelog in README.md. This sat at 0.3.0 until August
+ # 2026 while the project shipped 0.6.x through 0.8.0, so every build printed
+ # "ps3recomp runtime v0.3.0" and was believed. v0.9.0 is the first TAGGED one.
+@@ -130,6 +130,11 @@ target_include_directories(ps3recomp_runtime PRIVATE
+ 
+ # Platform-specific link libraries
+ if(WIN32)
++    target_link_libraries(ps3recomp_runtime PRIVATE ws2_32 xinput ole32 bcrypt)
++elseif(IOS)
++    find_package(Threads REQUIRED)
++    target_link_libraries(ps3recomp_runtime PRIVATE Threads::Threads "-framework AudioToolbox")
++    if(FALSE)
+     target_link_libraries(ps3recomp_runtime PRIVATE
+         ws2_32      # Winsock for network modules
+         xinput      # XInput for gamepad
+@@ -168,7 +173,7 @@ if(APPLE)
+         "-framework Metal"
+         "-framework QuartzCore"
+         "-framework Foundation"
+-        "-framework AppKit"
++        $<IF:$<BOOL:${IOS}>,"-framework UIKit","-framework AppKit">
+     )
+     set_source_files_properties(
+         "${CMAKE_CURRENT_SOURCE_DIR}/libs/video/rsx_metal_backend.m"
+@@ -582,3 +587,4 @@ message(STATUS "  C compiler:   ${CMAKE_C_COMPILER_ID} ${CMAKE_C_COMPILER_VERSIO
+ message(STATUS "  C++ compiler: ${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}")
+ message(STATUS "  Build type:   ${CMAKE_BUILD_TYPE}")
+ message(STATUS "")
++
+diff --git a/libs/audio/cellAudio.c b/libs/audio/cellAudio.c
+index b51fb7c..7ddc7ea 100644
+--- a/libs/audio/cellAudio.c
++++ b/libs/audio/cellAudio.c
+@@ -1,4 +1,4 @@
+-/*
++п»ї/*
+  * ps3recomp - cellAudio HLE implementation
+  *
+  * Real audio mixing and output. A background mixing thread reads audio data
+@@ -81,6 +81,38 @@ extern uint32_t sys_event_queue_create_direct(uint64_t key, int32_t size);
+   #define IID_IAudioRenderClient   ps3r_IID_IAudioRenderClient
+ #endif
+ 
++#if defined(AUDIO_BACKEND_IOS) && AUDIO_BACKEND_IOS
++#include <AudioToolbox/AudioToolbox.h>
++#include <unistd.h>
++static AudioQueueRef s_aq = NULL;
++static AudioQueueBufferRef s_aq_bufs[3];
++static int s_aq_idx = 0;
++static void aq_cb(void* u, AudioQueueRef q, AudioQueueBufferRef b) { (void)u; (void)q; b->mAudioDataByteSize = 0; }
++static int audio_backend_init(void) {
++    AudioStreamBasicDescription fmt = {0};
++    fmt.mSampleRate = 48000.0; fmt.mFormatID = kAudioFormatLinearPCM;
++    fmt.mFormatFlags = kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked;
++    fmt.mBitsPerChannel = 32; fmt.mChannelsPerFrame = 2;
++    fmt.mFramesPerPacket = 1; fmt.mBytesPerFrame = 8; fmt.mBytesPerPacket = 8;
++    if (AudioQueueNewOutput(&fmt, aq_cb, NULL, NULL, NULL, 0, &s_aq) != noErr) return -1;
++    for (int i = 0; i < 3; i++) { AudioQueueAllocateBuffer(s_aq, 8192, &s_aq_bufs[i]); s_aq_bufs[i]->mAudioDataByteSize = 0; }
++    AudioQueueStart(s_aq, NULL);
++    return 0;
++}
++static void audio_backend_shutdown(void) { if (s_aq) { AudioQueueStop(s_aq, true); AudioQueueDispose(s_aq, true); s_aq = NULL; } }
++static void audio_backend_submit(const float* s, u32 n) {
++    if (!s_aq || !n) return;
++    u32 bytes = n * 2 * sizeof(float);
++    AudioQueueBufferRef b = s_aq_bufs[s_aq_idx];
++    if (bytes > b->mAudioDataBytesCapacity) bytes = b->mAudioDataBytesCapacity;
++    memcpy(b->mAudioData, s, bytes); b->mAudioDataByteSize = bytes;
++    AudioQueueEnqueueBuffer(s_aq, b, 0, NULL);
++    s_aq_idx = (s_aq_idx + 1) % 3;
++}
++static int audio_backend_room(void) { return 2048; }
++static void audio_backend_wait(void) { usleep(1000); }
++static u32 audio_backend_queued_samples(void) { return 0; }
++#endif /* AUDIO_BACKEND_IOS */
+ #if AUDIO_BACKEND_SDL2
+   #include <SDL2/SDL.h>
+ #endif
+@@ -160,6 +192,38 @@ static float s_mix_buffer[CELL_AUDIO_BLOCK_SAMPLES * 2];
+  * Host audio output backend
+  * -----------------------------------------------------------------------*/
+ 
++#if defined(AUDIO_BACKEND_IOS) && AUDIO_BACKEND_IOS
++#include <AudioToolbox/AudioToolbox.h>
++#include <unistd.h>
++static AudioQueueRef s_aq = NULL;
++static AudioQueueBufferRef s_aq_bufs[3];
++static int s_aq_idx = 0;
++static void aq_cb(void* u, AudioQueueRef q, AudioQueueBufferRef b) { (void)u; (void)q; b->mAudioDataByteSize = 0; }
++static int audio_backend_init(void) {
++    AudioStreamBasicDescription fmt = {0};
++    fmt.mSampleRate = 48000.0; fmt.mFormatID = kAudioFormatLinearPCM;
++    fmt.mFormatFlags = kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked;
++    fmt.mBitsPerChannel = 32; fmt.mChannelsPerFrame = 2;
++    fmt.mFramesPerPacket = 1; fmt.mBytesPerFrame = 8; fmt.mBytesPerPacket = 8;
++    if (AudioQueueNewOutput(&fmt, aq_cb, NULL, NULL, NULL, 0, &s_aq) != noErr) return -1;
++    for (int i = 0; i < 3; i++) { AudioQueueAllocateBuffer(s_aq, 8192, &s_aq_bufs[i]); s_aq_bufs[i]->mAudioDataByteSize = 0; }
++    AudioQueueStart(s_aq, NULL);
++    return 0;
++}
++static void audio_backend_shutdown(void) { if (s_aq) { AudioQueueStop(s_aq, true); AudioQueueDispose(s_aq, true); s_aq = NULL; } }
++static void audio_backend_submit(const float* s, u32 n) {
++    if (!s_aq || !n) return;
++    u32 bytes = n * 2 * sizeof(float);
++    AudioQueueBufferRef b = s_aq_bufs[s_aq_idx];
++    if (bytes > b->mAudioDataBytesCapacity) bytes = b->mAudioDataBytesCapacity;
++    memcpy(b->mAudioData, s, bytes); b->mAudioDataByteSize = bytes;
++    AudioQueueEnqueueBuffer(s_aq, b, 0, NULL);
++    s_aq_idx = (s_aq_idx + 1) % 3;
++}
++static int audio_backend_room(void) { return 2048; }
++static void audio_backend_wait(void) { usleep(1000); }
++static u32 audio_backend_queued_samples(void) { return 0; }
++#endif /* AUDIO_BACKEND_IOS */
+ #if AUDIO_BACKEND_SDL2
+ 
+ static SDL_AudioDeviceID s_sdl_audio_dev = 0;
+@@ -1117,3 +1181,4 @@ s32 cellAudioUnsetPersonalDevice(s32 iPersonalStream)
+     printf("[cellAudio] UnsetPersonalDevice(stream=%d) - stub\n", iPersonalStream);
+     return CELL_OK;
+ }
++
+diff --git a/libs/input/cellPad.c b/libs/input/cellPad.c
+index f2b4c11..5fed234 100644
+--- a/libs/input/cellPad.c
++++ b/libs/input/cellPad.c
+@@ -29,6 +29,16 @@
+ #elif defined(_WIN32)
+   #define PAD_BACKEND_SDL2  0
+   #define PAD_BACKEND_XINPUT 1
++#elif defined(__APPLE__)
++  #include <TargetConditionals.h>
++  #if TARGET_OS_IPHONE
++    #define PAD_BACKEND_SDL2 0
++    #define PAD_BACKEND_XINPUT 0
++    #define PAD_BACKEND_TOUCH 1
++  #else
++    #define PAD_BACKEND_SDL2 1
++    #define PAD_BACKEND_XINPUT 0
++  #endif
+ #else
+   #define PAD_BACKEND_SDL2  1
+   #define PAD_BACKEND_XINPUT 0
+@@ -489,6 +499,30 @@ s32 cellPadEnd(void)
+     return CELL_OK;
+ }
+ 
++
++#if defined(PAD_BACKEND_TOUCH) && PAD_BACKEND_TOUCH
++static PadHostState s_touch_state;
++void cellPad_set_touch_state(u16 buttons, u8 lx, u8 ly, u8 rx, u8 ry, u8 l2, u8 r2) {
++    s_touch_state.connected = 1;
++    s_touch_state.buttons = buttons;
++    s_touch_state.analog_lx = lx; s_touch_state.analog_ly = ly;
++    s_touch_state.analog_rx = rx; s_touch_state.analog_ry = ry;
++    s_touch_state.trigger_l2 = l2; s_touch_state.trigger_r2 = r2;
++    s_touch_state.press_up = (buttons & CELL_PAD_CTRL_UP) ? 255 : 0;
++    s_touch_state.press_down = (buttons & CELL_PAD_CTRL_DOWN) ? 255 : 0;
++    s_touch_state.press_left = (buttons & CELL_PAD_CTRL_LEFT) ? 255 : 0;
++    s_touch_state.press_right = (buttons & CELL_PAD_CTRL_RIGHT) ? 255 : 0;
++    s_touch_state.press_triangle = (buttons & CELL_PAD_CTRL_TRIANGLE) ? 255 : 0;
++    s_touch_state.press_circle = (buttons & CELL_PAD_CTRL_CIRCLE) ? 255 : 0;
++    s_touch_state.press_cross = (buttons & CELL_PAD_CTRL_CROSS) ? 255 : 0;
++    s_touch_state.press_square = (buttons & CELL_PAD_CTRL_SQUARE) ? 255 : 0;
++    s_touch_state.press_l1 = (buttons & CELL_PAD_CTRL_L1) ? 255 : 0;
++    s_touch_state.press_r1 = (buttons & CELL_PAD_CTRL_R1) ? 255 : 0;
++}
++static void pad_init_backend(void) { memset(&s_touch_state, 0, sizeof(s_touch_state)); s_touch_state.connected = 1; s_touch_state.analog_lx = s_touch_state.analog_ly = s_touch_state.analog_rx = s_touch_state.analog_ry = 128; }
++static void pad_shutdown_backend(void) {}
++#endif
++
+ void cellPad_poll(void)
+ {
+     if (s_pad_initialized) {
+diff --git a/libs/input/cellPad.h b/libs/input/cellPad.h
+index 89c58ab..3e81e6f 100644
+--- a/libs/input/cellPad.h
++++ b/libs/input/cellPad.h
+@@ -199,6 +199,7 @@ s32 cellPadClearBuf(u32 port_no);
+ 
+ /* Internal: call once per frame to update pad state from host input */
+ void cellPad_poll(void);
++void cellPad_set_touch_state(u16 buttons, u8 lx, u8 ly, u8 rx, u8 ry, u8 l2, u8 r2);
+ 
+ #ifdef __cplusplus
+ }
+diff --git a/libs/video/rsx_metal_backend.h b/libs/video/rsx_metal_backend.h
+index baba40f..6a0d46c 100644
+--- a/libs/video/rsx_metal_backend.h
++++ b/libs/video/rsx_metal_backend.h
+@@ -1,4 +1,4 @@
+-/*
++п»ї/*
+  * ps3recomp - RSX -> Metal backend (macOS / Apple Silicon)
+  *
+  * Mirrors the entry-point shape of rsx_d3d12_backend.h so a host can select a
+@@ -23,6 +23,7 @@ extern "C" {
+ 
+ /* Create the device, surface and command queue, and register the backend with
+  * the RSX command processor. Returns 0 on success, -1 on failure. */
++void rsx_metal_backend_set_layer(void* layer);
+ int  rsx_metal_backend_init(u32 width, u32 height, const char* title);
+ 
+ /* Unregister, then tear down the surface and device. Safe if init failed. */
+@@ -65,3 +66,4 @@ u32  rsx_metal_backend_guest_draws(void);
+ }
+ #endif
+ #endif /* PS3RECOMP_RSX_METAL_BACKEND_H */
++
+diff --git a/libs/video/rsx_metal_backend.m b/libs/video/rsx_metal_backend.m
+index dd3d7cb..9d158a4 100644
+--- a/libs/video/rsx_metal_backend.m
++++ b/libs/video/rsx_metal_backend.m
+@@ -1,4 +1,4 @@
+-/*
++п»ї/*
+  * ps3recomp - RSX -> Metal backend (macOS / Apple Silicon)
+  *
+  * The first non-Windows render path in the project. It implements the subset
+@@ -75,7 +75,9 @@ static id<MTLCommandQueue> s_queue;
+ static CAMetalLayer*       s_layer;      /* windowed only   */
+ static id<MTLTexture>      s_offscreen;  /* headless only   */
+ static id<MTLTexture>      s_depth;      /* depth + stencil, both surfaces  */
++#if !TARGET_OS_IPHONE
+ static NSWindow*           s_window;
++#endif
+ static int                 s_headless;
+ static atomic_int          s_closed;
+ #if !TARGET_OS_IPHONE
+@@ -144,6 +146,7 @@ static void fps_stop(void)
+     s_fps_session=nil;
+     pthread_mutex_unlock(&s_fps_session_lock);
+ }
++#if !TARGET_OS_IPHONE
+ static void fps_start(void)
+ {
+     fps_stop();
+@@ -169,8 +172,10 @@ static void fps_start(void)
+     });
+     dispatch_resume(s_fps_timer);
+ }
++#endif
+ 
+ #else
++static void fps_start(void) {}
+ static void fps_track_drawable(id<CAMetalDrawable> drawable) { (void)drawable; }
+ void rsx_metal_backend_note_guest_frame(void) {}
+ #endif
+@@ -3542,6 +3547,11 @@ static const rsx_draw_backend s_engine_backend = {
+ 
+ /* ---- public API ---------------------------------------------------------- */
+ 
++void rsx_metal_backend_set_layer(void* layer)
++{
++    s_layer = (__bridge CAMetalLayer*)layer;
++}
++
+ int rsx_metal_backend_init(u32 width, u32 height, const char* title)
+ {
+     @autoreleasepool {
+@@ -3860,3 +3870,4 @@ u32 rsx_metal_backend_guest_draws(void)
+ {
+     return s_eng_active ? rsx_draw_engine_guest_draws() : s_last_guest_draws;
+ }
++
